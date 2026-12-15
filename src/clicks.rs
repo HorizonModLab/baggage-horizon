@@ -169,6 +169,16 @@ impl Menus {
             }
         }
     }
+    pub fn died(&self, h: &mut dyn ServerHost, uuid: u128) {
+        self.pending.lock().unwrap().remove(&uuid);
+        let window = self.windows.lock().unwrap().remove(&uuid);
+        if let Some(w) = window
+            && let Some(menu) = h.menu(uuid, w.id)
+            && menu.kind(h).flatten().as_deref() == Some(MENU)
+        {
+            h.close_menu(uuid);
+        }
+    }
     pub fn leave(&self, uuid: u128) {
         self.pending.lock().unwrap().remove(&uuid);
         self.windows.lock().unwrap().remove(&uuid);

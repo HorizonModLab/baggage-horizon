@@ -1,12 +1,12 @@
 ![Baggage · HorizonModLab](docs/art/cover.png)
 
-# Baggage Horizon 0.1.5
+# Baggage Horizon 0.2.0
 
-[Download 0.1.5](https://github.com/HorizonModLab/baggage-horizon/releases/tag/v0.1.5) · [Русский](README.md) · [Report an issue](https://github.com/HorizonModLab/baggage-horizon/issues/new/choose) · [All mods](https://github.com/HorizonModLab/horizon-mods)
+[Download 0.2.0](https://github.com/HorizonModLab/baggage-horizon/releases/tag/v0.2.0) · [Русский](README.md) · [Report an issue](https://github.com/HorizonModLab/baggage-horizon/issues/new/choose) · [All mods](https://github.com/HorizonModLab/horizon-mods)
 
 **Horizon Stable · 13.12.2026 · `7ec3f5b` · Minecraft 26.3**
 
-A quick drag waits for the server to confirm the held stack. Closing the window cancels pending placement. Open cargo refreshes when its contents change elsewhere.
+The companion seeks drops up to six blocks away and makes a chewing sound on pickup. It returns automatically even after chunk unload. **When the companion dies, its contents drop on the ground.**
 
 A six-legged chest with 27 slots that follows its owner and collects nearby items.
 
@@ -21,6 +21,8 @@ The server now handles clicks, split stacks, Shift-click, hotbar swaps and drag 
 ## First steps
 
 Use `/give @s baggage_horizon:carrier` and right-click clear ground. Right-click the companion to open it. Sneak and right-click to pack it away. Use `/baggage call` to recall an active companion.
+
+Pickup pauses with the cargo open. The companion respects pickup delays and other players’ reserved drops. Its bite combines installed game sounds with different pitches for food and other items. Beyond 16 blocks it tries to teleport to safe ground. Death breaks the binding and consumes the companion. Craft another one to replace it. Packing it away keeps the contents.
 
 Storage belongs to the player in this world. Handing the carrier to another player does not transfer your items. Empty it before removing the mod.
 

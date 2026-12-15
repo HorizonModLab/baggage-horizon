@@ -59,6 +59,10 @@ fn destination(host: &dyn ServerHost, level: LevelRef, at: [i32; 3]) -> Option<[
             [1, -1],
             [-1, 1],
             [-1, -1],
+            [2, 0],
+            [-2, 0],
+            [0, 2],
+            [0, -2],
         ] {
             let [x, y, z] = [at[0] + dx, at[1] + dy, at[2] + dz];
             let [cx, cy, cz] = [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5];
@@ -102,7 +106,11 @@ fn destination(host: &dyn ServerHost, level: LevelRef, at: [i32; 3]) -> Option<[
                         [cx - 0.42, cy, cz - 0.42],
                         [cx + 0.42, cy + 1.95, cz + 0.42],
                     )
-                    .is_some_and(|entities| entities.is_empty())
+                    .is_some_and(|entities| {
+                        entities
+                            .into_iter()
+                            .all(|other| host.item_entity(other).is_some())
+                    })
             {
                 return Some([cx, cy, cz]);
             }
@@ -205,7 +213,12 @@ impl ItemPart for Carrier {
     }
 }
 fn step(h: &mut dyn ServerHost, e: EntityRef, id: u128) {
-    let Some(p) = h.player(id) else { return };
+    let Some(p) = h.player(id) else {
+        // Cargo is saved on the player, who may no longer be loaded.
+        // Leave the binding intact for automatic recall on login.
+        e.discard(h);
+        return;
+    };
     let Some(mob) = h.mob(e) else { return };
     if let Ok(bound) = COMPANION.get_existing(h, Holder::Player(id))
         && let Some(uuid) = e.uuid(h)
@@ -242,12 +255,13 @@ fn step(h: &mut dyn ServerHost, e: EntityRef, id: u128) {
         mob.stop(h);
         return;
     }
-    if d > 6.25 {
+    if let Some(target) = cargo::collect(h, p, e, to, d <= 64.) {
+        mob.move_to(h, target, 1.18);
+    } else if d > 6.25 {
         mob.move_to(h, to, 1.18);
     } else if d < 2.25 {
         mob.stop(h);
     }
-    cargo::collect(h, p, e);
 }
 #[mod_api::horizon_mod]
 impl Hooks for Mod {
@@ -280,7 +294,8 @@ impl Hooks for Mod {
             }
             mob.set_persistence_required(h);
             mob.set_can_float(h, true);
-            e.set_invulnerable(h, true);
+            // Also migrate companions saved with the old invulnerability flag.
+            e.set_invulnerable(h, false);
         }
         Flow::Continue
     }
@@ -328,6 +343,20 @@ impl Hooks for Mod {
             );
         }
     }
+    fn loot_drops(&self, h: &mut dyn ServerHost, event: &mut mod_api::LootDropsEvent<'_>) {
+        // A use (e.g. shearing), folding, leaving the level and chunk unload
+        // are not deaths. The game scatters these stacks at the death origin.
+        if event.context.damage_source.is_some()
+            && !event.context.used
+            && event.context.block.is_none()
+            && let Some((id, KIND)) = event.context.entity
+            && let Some(e) = h.entity(id)
+            && let Some((owner, items)) = cargo::spill(h, e)
+        {
+            event.drops.extend(items);
+            self.menus.died(h, owner);
+        }
+    }
     fn menu_clicked(&self, h: &mut dyn ServerHost, e: &mut mod_api::MenuClickedEvent) {
         self.menus.click(h, e)
     }
@@ -340,16 +369,38 @@ impl Hooks for Mod {
     fn level_tick_post(&self, host: HostSide, e: &mut LevelTickPostEvent) {
         let HostSide::Server(h) = host else { return };
         self.menus.open_pending(h, e.level);
-        if !e.level.game_time(h).is_some_and(|t| t % 10 == 0) {
+        let Some(t) = e.level.game_time(h) else {
+            return;
+        };
+        if t % 10 != 0 {
             return;
         }
         self.menus.refresh(h, e.level);
+        let mut present = std::collections::BTreeSet::new();
         if let Ok(batch) = h.query(&OWNER) {
             for row in batch.iter().flatten() {
                 if let AttachmentHolder::Entity(mob) = row.holder
                     && mob.level(h) == Some(e.level)
                 {
+                    if let Some(uuid) = mob.uuid(h) {
+                        present.insert(uuid);
+                    }
                     step(h, mob, *row.value);
+                }
+            }
+        }
+        // A porter left in an unloaded chunk cannot run step(). Check the
+        // player side as well, scoped to this level. A replaced UUID cannot
+        // access or drop cargo when its old chunk is loaded again.
+        if t % 40 == 0 {
+            for p in h.players().server_players() {
+                if p.entity().level(h) == Some(e.level)
+                    && let Ok(Some(bound)) = COMPANION.get_existing(h, Holder::Player(p.uuid()))
+                    && !present.contains(&bound)
+                    && h.entity_by_uuid(EntityUuid(bound)).is_none()
+                    && h.living(p.entity()).and_then(|l| l.alive(h)) == Some(true)
+                {
+                    let _ = call(h, p, None);
                 }
             }
         }

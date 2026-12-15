@@ -228,46 +228,130 @@ fn pack(h: &dyn Host, d: &mut Compound, s: &ItemStack) -> Option<u32> {
     }
     Some(s.count() - remaining)
 }
-pub fn collect(h: &mut dyn ServerHost, p: PlayerRef, e: EntityRef) {
-    let Some(level) = e.level(h) else { return };
-    let Some(pos) = e.position(h) else { return };
-    let Some(list) = level.entities_in(h, pos.map(|v| v - 2.), pos.map(|v| v + 2.)) else {
-        return;
-    };
+// Only the active UUID can empty the inventory. Snapshot every slot first so
+// a missing item definition cannot silently erase the rest of the cargo.
+pub fn spill(h: &mut dyn ServerHost, e: EntityRef) -> Option<(u128, Vec<ItemStack>)> {
+    let owner = super::OWNER
+        .get_existing(h, Holder::Entity(e.id()))
+        .ok()??;
+    let holder = Holder::Player(owner);
+    let uuid = e.uuid(h)?;
+    if super::COMPANION.get_existing(h, holder).ok()?? != uuid {
+        return None;
+    }
+    let cargo = Cargo(owner);
+    let items = cargo.snapshot(h)?;
+    h.transaction(|h, _| {
+        if super::COMPANION.remove(h, holder).map_err(|_| ())? != Some(uuid) {
+            return Err(());
+        }
+        cargo.save(h, Compound::new()).ok_or(())
+    })
+    .ok()?;
+    Some((owner, items.into_iter().flatten().collect()))
+}
+
+fn available(delay: Option<i32>, target: Option<u128>, owner: u128) -> bool {
+    delay.is_some_and(|d| d <= 0) && target.is_none_or(|id| id == owner)
+}
+
+fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
+}
+
+// Look further than the pickup box, but only detour while near the owner.
+// A rotating scan prevents a pile of protected or incompatible stacks from
+// permanently hiding the next eligible drop.
+pub fn collect(
+    h: &mut dyn ServerHost,
+    p: PlayerRef,
+    e: EntityRef,
+    owner: [f64; 3],
+    seek: bool,
+) -> Option<[f64; 3]> {
+    let level = e.level(h)?;
+    let pos = e.position(h)?;
+    let [x, y, z] = pos;
+    let radius = if seek { 6. } else { 2. };
+    let list = level.entities_in(
+        h,
+        [x - radius, y - 2., z - radius],
+        [x + radius, y + 2., z + radius],
+    )?;
+    if list.is_empty() {
+        return None;
+    }
+    let start =
+        ((level.game_time(h).unwrap_or_default() / 10) as usize).wrapping_mul(32) % list.len();
     let cargo = Cargo(p.uuid());
-    let mut picked = false;
-    for drop in list
-        .into_iter()
-        .filter_map(|id| h.item_entity(id))
-        .take(8)
-        .collect::<Vec<_>>()
-    {
-        if drop.pickup_delay(h) != Some(0) || drop.target(h).is_some() {
+    let mut picked = 0;
+    let mut food = false;
+    let mut nearest = None;
+    let mut best = 36.;
+    for &id in list[start..].iter().chain(&list[..start]).take(32) {
+        let Some(drop) = h.item_entity(id) else {
+            continue;
+        };
+        if !available(drop.pickup_delay(h), drop.target(h), p.uuid()) {
+            continue;
+        }
+        let Some(at) = id.position(h) else { continue };
+        let near = (x - at[0]).abs() <= 2. && (z - at[2]).abs() <= 2. && (y - at[1]).abs() <= 2.;
+        let d = distance(pos, at);
+        if !near && (!seek || d >= best || distance(owner, at) > 64.) {
             continue;
         }
         let Some(s) = drop.stack(h) else { continue };
-        if s.item().id(h) == super::TOKEN {
+        if s.item().id(h) == super::TOKEN
+            || level.line_of_sight(h, [x, y + 0.45, z], [at[0], at[1] + 0.12, at[2]]) != Some(true)
+        {
             continue;
         }
-        let place = ItemPlace::ItemEntity {
-            id: drop.entity().id(),
-        };
+        let mut data = cargo.data(h)?;
+        let n = pack(h, &mut data, &s)?;
+        if n == 0 {
+            continue;
+        }
+        if !near {
+            best = d;
+            nearest = Some(at);
+            continue;
+        }
+        let place = ItemPlace::ItemEntity { id: id.id() };
         if h.transaction(|h, tx| {
-            let mut data = cargo.data(h).ok_or(())?;
-            let n = pack(h, &mut data, &s).ok_or(())?;
-            if n == 0 || place.extract(h, tx, &ItemResource::of(&s), n) != n {
+            if place.extract(h, tx, &ItemResource::of(&s), n) != n {
                 return Err(());
             }
             cargo.save(h, data).ok_or(())
         })
         .is_ok()
         {
-            picked = true;
+            picked += 1;
+            food |= h
+                .item_default_component(s.item(), "minecraft:food")
+                .is_some();
+            if picked == 8 {
+                break;
+            }
         }
     }
-    if picked {
-        e.play_sound(h, "minecraft:entity.item.pickup", 0.35, 1.15);
+    if picked > 0 {
+        // One bite per batch, even when several stacks land together.
+        e.play_sound(
+            h,
+            "minecraft:entity.generic.eat",
+            0.65,
+            if food { 1.15 } else { 0.82 },
+        );
+        e.play_sound(
+            h,
+            "minecraft:block.chest.close",
+            if food { 0.22 } else { 0.48 },
+            1.65,
+        );
+        return None;
     }
+    nearest
 }
 #[cfg(test)]
 mod tests {
@@ -377,6 +461,86 @@ mod tests {
         );
         assert_eq!(Cargo(7).data(&mut h), Some(hole));
     }
+    #[test]
+    fn only_ready_public_or_owner_drops_are_eligible() {
+        assert!(available(Some(0), None, 7));
+        assert!(available(Some(-1), Some(7), 7));
+        assert!(!available(Some(0), Some(9), 7));
+        assert!(!available(Some(10), None, 7));
+        assert!(!available(Some(32767), None, 7));
+        assert!(!available(None, None, 7));
+    }
+
+    #[test]
+    fn death_empties_only_the_active_porter_once() {
+        use mod_api::prelude::EntitiesHost;
+        let mut h = world();
+        for id in [54, 55] {
+            h.level.entity(id, KIND);
+            crate::OWNER
+                .set(&mut h as &mut dyn ServerHost, Holder::Entity(id), 7)
+                .unwrap();
+        }
+        crate::COMPANION
+            .set(&mut h as &mut dyn ServerHost, Holder::Player(7), 55)
+            .unwrap();
+        let stale = h.entity(54).unwrap();
+        let active = h.entity(55).unwrap();
+        let mut tool = item(&h, "minecraft:shears", 1);
+        tool.set_damage(32);
+        let mut slots = vec![Some(item(&h, "minecraft:apple", 64)); N];
+        slots[26] = Some(tool);
+        Cargo(7).replace(&mut h, &slots).unwrap();
+        Cargo(9).replace(&mut h, &slots).unwrap();
+        assert_eq!(spill(&mut h, stale), None);
+        let mut ctx = mod_api::LootDrops::from(mod_api::__private::built::LootDrops {
+            table: "",
+            dimension: "minecraft:overworld",
+            origin: [1., 64., 1.],
+            block: None,
+            entity: Some((active.id(), KIND)),
+            player: None,
+            damage_source: None,
+            weapon: None,
+            tool: None,
+            explosion: None,
+            used: false,
+        });
+        let mut dropped = vec![];
+        let porter = crate::Mod::default();
+        mod_api::Hooks::loot_drops(
+            &porter,
+            &mut h,
+            &mut mod_api::LootDropsEvent {
+                context: &ctx,
+                drops: &mut dropped,
+            },
+        );
+        assert!(dropped.is_empty());
+        ctx.damage_source = Some(mod_api::HurtSource {
+            damage_type: "minecraft:fall",
+            causing: 0,
+            direct: 0,
+            position: None,
+        });
+        mod_api::Hooks::loot_drops(
+            &porter,
+            &mut h,
+            &mut mod_api::LootDropsEvent {
+                context: &ctx,
+                drops: &mut dropped,
+            },
+        );
+        assert_eq!(dropped, slots.iter().flatten().cloned().collect::<Vec<_>>());
+        assert_eq!(spill(&mut h, active), None);
+        assert_eq!(
+            crate::COMPANION.get_existing(&mut h as &mut dyn ServerHost, Holder::Player(7)),
+            Ok(None)
+        );
+        assert_eq!(Cargo(7).snapshot(&mut h), Some(vec![None; N]));
+        assert_eq!(Cargo(9).snapshot(&mut h), Some(slots));
+    }
+
     #[test]
     fn ids_survive_sign_bit() {
         for key in [&super::super::OWNER, &super::super::COMPANION] {

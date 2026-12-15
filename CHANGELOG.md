@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+The companion seeks drops up to six blocks away and makes a chewing sound on pickup. It returns automatically even after chunk unload. **When the companion dies, its contents drop on the ground.**
+
+Спутник ищет выпавшие вещи в радиусе шести блоков и подбегает к ним. При подборе слышны хруст и щелчок крышки. Если спутник отстал или остался в выгруженном чанке, он сам возвращается. **При гибели сундука всё содержимое выпадает на землю.**
+
 ## 0.1.5
 
 Fixed `E_NATIVE_FEATURES` in Horizon Launcher 0.2.110. SDK test features are enabled only by the test command.
