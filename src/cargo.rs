@@ -4,11 +4,10 @@ use super::{ID, KIND, active};
 use mod_api::{
     AttachmentCodec, AttachmentType, ClientHost, Compound, ENTITY_ITEMS, EntityRef, Holder, Host,
     HostTransaction, ItemPlace, ItemResource, ItemStack, MenuPart, MenuReplace, MenuScreenEvent,
-    MenuSlotPlace, PlayerRef, Registrar, ResourceHandler, Screen, ServerHost, Tag, Text,
-    Transaction,
+    PlayerRef, Registrar, ResourceHandler, Screen, ServerHost, Tag, Text, Transaction,
 };
-const N: usize = 27;
-const MENU: &str = "baggage_horizon:cargo";
+pub(super) const N: usize = 27;
+pub(super) const MENU: &str = "baggage_horizon:cargo";
 static STORE: AttachmentType<Compound> = AttachmentType {
     namespace: ID,
     name: "contents",
@@ -46,8 +45,11 @@ pub fn register(r: &mut dyn Registrar) {
         Some(Box::new(Cargo(p.uuid())))
     });
 }
-pub fn open(h: &mut dyn ServerHost, p: PlayerRef, e: EntityRef) -> Result<(), &'static str> {
+pub fn open(h: &mut dyn ServerHost, p: PlayerRef, e: EntityRef) -> Result<i32, &'static str> {
     let error = "Не удалось открыть багаж.";
+    let items = Cargo(p.uuid())
+        .snapshot(h)
+        .ok_or("Не удалось прочитать содержимое багажа.")?;
     let key = h
         .menu_keys()
         .into_iter()
@@ -65,21 +67,16 @@ pub fn open(h: &mut dyn ServerHost, p: PlayerRef, e: EntityRef) -> Result<(), &'
         .ok()
         .flatten()
         .ok_or(error)?;
-    let places = (0..N)
-        .map(|slot| MenuSlotPlace::EntityItems { entity: e, slot })
-        .collect();
-    if p.back_mod_menu_slots(h, w, places).is_err() {
-        if let Some(menu) = p.container_menu(h) {
-            menu.close_container(h);
-        }
+    if h.menu_set_items(p.uuid(), w, items).is_err() {
+        h.close_menu(p.uuid());
         return Err(error);
     }
     e.play_sound(h, "minecraft:block.chest.open", 0.6, 1.3);
-    Ok(())
+    Ok(w)
 }
 #[derive(Clone, Copy)]
-struct Cargo(u128);
-fn limit(h: &dyn Host, r: &ItemResource) -> u32 {
+pub(super) struct Cargo(pub u128);
+pub(super) fn limit(h: &dyn Host, r: &ItemResource) -> u32 {
     if let Some(Tag::Int(n)) = r
         .as_stack()
         .components()
@@ -109,6 +106,17 @@ fn write(h: &dyn Host, d: &mut Compound, i: usize, s: Option<ItemStack>) -> Opti
     Some(())
 }
 impl Cargo {
+    pub(super) fn snapshot(self, h: &mut dyn ServerHost) -> Option<Vec<Option<ItemStack>>> {
+        let d = self.data(h)?;
+        (0..N).map(|i| read(h, &d, i).ok()).collect()
+    }
+    pub(super) fn replace(self, h: &mut dyn ServerHost, items: &[Option<ItemStack>]) -> Option<()> {
+        let mut d = self.data(h)?;
+        for (i, s) in items.iter().enumerate() {
+            write(h, &mut d, i, s.clone())?;
+        }
+        self.save(h, d)
+    }
     fn data(self, h: &mut dyn ServerHost) -> Option<Compound> {
         let root = STORE
             .get_existing(h, Holder::Player(self.0))

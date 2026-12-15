@@ -16,6 +16,7 @@ dest = out / f'{manifest["name"].replace(" ", "-")}-{manifest["version"]}-Window
 with ZipFile(mod) as z:
     assert z.testzip() is None
     files = {"Cargo.toml", "horizon-mod.toml", "uses.json"}
+    files.add("README.en.md")
     if "README.md" in z.namelist():
         files.add("README.md")
     for folder in ["src", "data", "assets"]:

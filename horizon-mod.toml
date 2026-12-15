@@ -1,6 +1,6 @@
 id = "baggage_horizon"
 name = "Baggage Horizon"
-version = "0.1.1"
+version = "0.1.2"
 description = "Baggage Horizon"
 api = "0.2"
 side = "both"

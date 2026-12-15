@@ -1,4 +1,5 @@
 mod cargo;
+mod clicks;
 mod model;
 use mod_api::{
     AttachmentCodec, AttachmentError, AttachmentHolder, AttachmentQueries, AttachmentType, Command,
@@ -14,7 +15,10 @@ const TOKEN: &str = "baggage_horizon:carrier";
 const ERROR: &str = "Не удалось изменить привязку багажа.";
 const HELP: &str = "ПКМ сундуком по земле — вызвать. ПКМ по спутнику — открыть. Shift + ПКМ — упаковать. /baggage call — вернуть отставшего.";
 #[derive(Default)]
-struct Mod;
+struct Mod {
+    menus: clicks::Menus,
+    gesture: std::sync::Mutex<clicks::Gesture>,
+}
 struct Carrier;
 const fn uuid_key(name: &'static str, copy_on_death: bool) -> AttachmentType<u128> {
     AttachmentType {
@@ -280,13 +284,72 @@ impl Hooks for Mod {
         }
         Flow::Continue
     }
+    fn screen_mouse_button_pressed_pre(
+        &self,
+        h: &dyn mod_api::ClientHost,
+        e: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>,
+    ) -> Flow {
+        if e.screen.menu == Some(cargo::MENU) {
+            self.gesture
+                .lock()
+                .unwrap()
+                .press(h, e.button == 0 && e.modifiers & 7 == 0);
+        }
+        Flow::Continue
+    }
+    fn screen_mouse_button_released_pre(
+        &self,
+        h: &dyn mod_api::ClientHost,
+        e: &mut mod_api::ScreenMouseButtonReleasedPreEvent<'_>,
+    ) -> Flow {
+        if e.screen.menu == Some(cargo::MENU) && e.button == 0 {
+            self.gesture.lock().unwrap().release(h);
+        }
+        Flow::Continue
+    }
+    fn screen_closing(&self, _: &dyn mod_api::ClientHost, e: &mut mod_api::ScreenClosingEvent<'_>) {
+        if e.screen.menu == Some(cargo::MENU) {
+            *self.gesture.lock().unwrap() = Default::default();
+        }
+    }
+    fn client_tick_post(
+        &self,
+        h: &mut dyn mod_api::ClientHost,
+        _: &mut mod_api::ClientTickPostEvent,
+    ) {
+        let pending = self.gesture.lock().unwrap().take();
+        if let Some((menu, slot, stack)) = pending
+            && h.screen_menu() == Some(menu)
+            && menu.carried(h).flatten() == Some(stack)
+        {
+            menu.click(
+                h,
+                &[mod_api::MenuClick::Pickup {
+                    slot: Some(slot),
+                    button: mod_api::MouseButton::Left,
+                }],
+            );
+        }
+    }
+    fn menu_clicked(&self, h: &mut dyn ServerHost, e: &mut mod_api::MenuClickedEvent) {
+        self.menus.click(h, e)
+    }
+    fn menu_closed(&self, _: &mut dyn ServerHost, e: &mut mod_api::MenuClosedEvent) {
+        self.menus.close(e.uuid, e.window)
+    }
+    fn player_logged_out(&self, _: &mut dyn ServerHost, e: &mut mod_api::PlayerLoggedOutEvent<'_>) {
+        self.menus.leave(e.player)
+    }
     fn level_tick_post(&self, host: HostSide, e: &mut LevelTickPostEvent) {
-        if let HostSide::Server(h) = host
-            && e.level.game_time(h).is_some_and(|t| t % 10 == 0)
+        let HostSide::Server(h) = host else { return };
+        self.menus.open_pending(h, e.level);
+        if e.level.game_time(h).is_some_and(|t| t % 10 == 0)
             && let Ok(batch) = h.query(&OWNER)
         {
             for row in batch.iter().flatten() {
-                if let AttachmentHolder::Entity(mob) = row.holder {
+                if let AttachmentHolder::Entity(mob) = row.holder
+                    && mob.level(h) == Some(e.level)
+                {
                     step(h, mob, *row.value);
                 }
             }
@@ -310,7 +373,8 @@ impl Hooks for Mod {
             } else if p.is_secondary_use_active(h) == Some(true) {
                 fold(h, p, e)
             } else {
-                cargo::open(h, p, e)
+                self.menus.request(p, e);
+                Ok(())
             };
             if let Err(msg) = result {
                 let _ = p.action_bar(h, Text::literal(msg));
