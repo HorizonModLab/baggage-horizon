@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5
+
+Fixed `E_NATIVE_FEATURES` in Horizon Launcher 0.2.110. SDK test features are enabled only by the test command.
+
+Исправлена ошибка сборки `E_NATIVE_FEATURES` в Horizon Launcher 0.2.110. Тестовые функции SDK теперь включаются только командой запуска тестов.
+
 ## 0.1.4
 
 A quick drag waits for the server to confirm the held stack. Closing the window cancels pending placement. Open cargo refreshes when its contents change elsewhere.
