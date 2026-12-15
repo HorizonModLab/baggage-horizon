@@ -18,6 +18,7 @@ use std::sync::Mutex;
 pub(super) struct Gesture {
     pressed: Option<(mod_api::MenuRef, usize, ItemStack)>,
     pending: Option<(mod_api::MenuRef, usize, ItemStack)>,
+    wait: u8,
 }
 impl Gesture {
     pub fn press(&mut self, h: &dyn mod_api::ClientHost, plain: bool) {
@@ -38,11 +39,42 @@ impl Gesture {
             && i != j
             && j < END
         {
+            self.wait = 10;
             self.pending = Some((m, j, s))
         }
     }
-    pub fn take(&mut self) -> Option<(mod_api::MenuRef, usize, ItemStack)> {
-        self.pending.take()
+    pub fn ready(&mut self, h: &dyn mod_api::ClientHost) -> Option<(mod_api::MenuRef, usize)> {
+        let (menu, dst, stack) = self.pending.take()?;
+        if h.screen_menu() != Some(menu) {
+            return None;
+        }
+        match confirm(menu.carried(h)?, &stack, &mut self.wait) {
+            Decision::Send => Some((menu, dst)),
+            Decision::Wait => {
+                self.pending = Some((menu, dst, stack));
+                None
+            }
+            Decision::Cancel => None,
+        }
+    }
+}
+
+// The hub may echo the old empty cursor before the authoritative pick arrives.
+// Wait only for that intermediate state. Never retry a sent placement.
+#[derive(Debug, PartialEq, Eq)]
+enum Decision {
+    Wait,
+    Send,
+    Cancel,
+}
+fn confirm(cursor: Slot, wanted: &ItemStack, ticks: &mut u8) -> Decision {
+    match cursor {
+        Some(s) if &s == wanted => Decision::Send,
+        None if *ticks > 1 => {
+            *ticks -= 1;
+            Decision::Wait
+        }
+        _ => Decision::Cancel,
     }
 }
 type Slot = Option<ItemStack>;
@@ -97,6 +129,43 @@ impl Menus {
                 Err(msg) => {
                     let _ = p.action_bar(h, Text::literal(msg));
                 }
+            }
+        }
+    }
+    // External item handlers can change the stored cargo without a menu click.
+    // Copy handles before calling the host, whose close hook also takes this lock.
+    pub fn refresh(&self, h: &mut dyn ServerHost, level: LevelRef) {
+        let viewers: Vec<_> = self
+            .windows
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(&uuid, w)| (uuid, w.id, w.porter))
+            .collect();
+        for (uuid, id, porter) in viewers {
+            if porter.level(h).is_some_and(|l| l != level) {
+                continue;
+            }
+            let Some(menu) = h.menu(uuid, id) else {
+                self.close(uuid, id);
+                continue;
+            };
+            if menu.kind(h).flatten().as_deref() != Some(MENU) {
+                self.close(uuid, id);
+                continue;
+            }
+            if reachable(h, uuid, porter).is_none() {
+                h.close_menu(uuid);
+                continue;
+            }
+            let Some(items) = Cargo(uuid).snapshot(h) else {
+                h.close_menu(uuid);
+                continue;
+            };
+            if (0..N).any(|i| menu.slot(h, i).as_ref() != Some(&items[i]))
+                && h.menu_set_items(uuid, id, items).is_err()
+            {
+                h.close_menu(uuid);
             }
         }
     }
@@ -312,8 +381,18 @@ fn plan(h: &dyn Host, v: &mut [Slot], a: Action) {
             if v[END].is_none() {
                 return;
             }
-            for i in 0..END {
-                move_items(h, v, if reverse { END - 1 - i } else { i }, END, u32::MAX)
+            let resource = ItemResource::of(v[END].as_ref().unwrap());
+            let cap = limit(h, &resource);
+            for full in [false, true] {
+                for j in 0..END {
+                    let i = if reverse { END - 1 - j } else { j };
+                    if v[i].as_ref().is_some_and(|s| (s.count() >= cap) == full) {
+                        move_items(h, v, i, END, u32::MAX);
+                        if room(h, &v[END], &resource) == 0 {
+                            return;
+                        }
+                    }
+                }
             }
         }
     }
@@ -334,6 +413,33 @@ mod tests {
         let [apple, tool] = ids.map(|id| ItemStack::of(h.item_key(&id).unwrap()));
         h.join(7, 42);
         (h, apple, tool)
+    }
+    #[test]
+    fn drag_waits_for_server_and_does_not_place_other_items() {
+        let (_, apple, tool) = world();
+        let mut ticks = 10;
+        assert_eq!(confirm(None, &apple, &mut ticks), Decision::Wait);
+        assert_eq!(confirm(Some(tool), &apple, &mut ticks), Decision::Cancel);
+        assert_eq!(
+            confirm(Some(apple.clone()), &apple, &mut ticks),
+            Decision::Send
+        );
+        for _ in 0..8 {
+            assert_eq!(confirm(None, &apple, &mut ticks), Decision::Wait);
+        }
+        assert_eq!(confirm(None, &apple, &mut ticks), Decision::Cancel);
+    }
+    #[test]
+    fn gathering_consolidates_partial_slots_first() {
+        let (h, a, _) = world();
+        for reverse in [false, true] {
+            let mut v = vec![None; END + 1];
+            v[0] = ItemStack::new(a.item(), 64);
+            v[1] = ItemStack::new(a.item(), 2);
+            v[END] = ItemStack::new(a.item(), 62);
+            plan(&h, &mut v, Action::Gather(reverse));
+            assert_eq!((count(&v[0]), count(&v[1]), count(&v[END])), (64, 0, 64));
+        }
     }
     fn count(v: &Slot) -> u32 {
         v.as_ref().map_or(0, ItemStack::count)

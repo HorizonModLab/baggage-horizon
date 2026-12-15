@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.4
+
+A quick drag waits for the server to confirm the held stack. Closing the window cancels pending placement. Open cargo refreshes when its contents change elsewhere.
+
+Быстрое перетаскивание теперь ждёт подтверждения сервера. После закрытия окна отложенный перенос отменяется. Если содержимое изменилось извне, открытый багаж обновляется автоматически.
+
 ## 0.1.3
 
 Rebuilt for Horizon Stable `7ec3f5b` with the official SDK. Replace the old package and rebuild the instance.

@@ -1,10 +1,12 @@
 ![Baggage · HorizonModLab](docs/art/cover.png)
 
-# Baggage Horizon 0.1.3
+# Baggage Horizon 0.1.4
 
-[Download 0.1.3](https://github.com/HorizonModLab/baggage-horizon/releases/tag/v0.1.3) · [Русский](README.md) · [Report an issue](https://github.com/HorizonModLab/baggage-horizon/issues/new/choose) · [All mods](https://github.com/HorizonModLab/horizon-mods)
+[Download 0.1.4](https://github.com/HorizonModLab/baggage-horizon/releases/tag/v0.1.4) · [Русский](README.md) · [Report an issue](https://github.com/HorizonModLab/baggage-horizon/issues/new/choose) · [All mods](https://github.com/HorizonModLab/horizon-mods)
 
 **Horizon Stable · 13.12.2026 · `7ec3f5b` · Minecraft 26.3**
+
+A quick drag waits for the server to confirm the held stack. Closing the window cancels pending placement. Open cargo refreshes when its contents change elsewhere.
 
 A six-legged chest with 27 slots that follows its owner and collects nearby items.
 

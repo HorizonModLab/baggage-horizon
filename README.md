@@ -1,14 +1,16 @@
 ![Baggage · HorizonModLab](docs/art/cover.png)
 
-# Baggage Horizon 0.1.3 · Походный сундук
+# Baggage Horizon 0.1.4 · Походный сундук
 
-[Скачать 0.1.3](https://github.com/HorizonModLab/baggage-horizon/releases/tag/v0.1.3) · [English](README.en.md) · [Сообщить об ошибке](https://github.com/HorizonModLab/baggage-horizon/issues/new/choose) · [Все моды](https://github.com/HorizonModLab/horizon-mods/blob/main/README.ru.md)
+[Скачать 0.1.4](https://github.com/HorizonModLab/baggage-horizon/releases/tag/v0.1.4) · [English](README.en.md) · [Сообщить об ошибке](https://github.com/HorizonModLab/baggage-horizon/issues/new/choose) · [Все моды](https://github.com/HorizonModLab/horizon-mods/blob/main/README.ru.md)
 
 **Horizon Stable · 13.12.2026 · `7ec3f5b` · Minecraft 26.3**
 
+Быстрое перетаскивание теперь ждёт подтверждения сервера. После закрытия окна отложенный перенос отменяется. Если содержимое изменилось извне, открытый багаж обновляется автоматически.
+
 Самостоятельная адаптация механик [Luggage](https://www.curseforge.com/minecraft/mc-mods/luggage) для Horizon, Minecraft 26.3. У сундука шесть ножек, две боковые ручки и золотой замок. Модель собрана из кубов с материалами установленной игры. Один игрок может вызвать одного помощника с 27 ячейками. Зарядки молнией и расширения вместимости пока нет.
 
-## Обновление до 0.1.3
+## Обновление до 0.1.4
 
 Сервер обрабатывает перенос, разделение стопок, Shift-клик, обмен с хотбаром и распределение по ячейкам. Сохранённые вещи остаются у владельца.
 

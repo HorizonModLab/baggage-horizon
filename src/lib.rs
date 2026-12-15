@@ -317,11 +317,8 @@ impl Hooks for Mod {
         h: &mut dyn mod_api::ClientHost,
         _: &mut mod_api::ClientTickPostEvent,
     ) {
-        let pending = self.gesture.lock().unwrap().take();
-        if let Some((menu, slot, stack)) = pending
-            && h.screen_menu() == Some(menu)
-            && menu.carried(h).flatten() == Some(stack)
-        {
+        let pending = self.gesture.lock().unwrap().ready(h);
+        if let Some((menu, slot)) = pending {
             menu.click(
                 h,
                 &[mod_api::MenuClick::Pickup {
@@ -343,9 +340,11 @@ impl Hooks for Mod {
     fn level_tick_post(&self, host: HostSide, e: &mut LevelTickPostEvent) {
         let HostSide::Server(h) = host else { return };
         self.menus.open_pending(h, e.level);
-        if e.level.game_time(h).is_some_and(|t| t % 10 == 0)
-            && let Ok(batch) = h.query(&OWNER)
-        {
+        if !e.level.game_time(h).is_some_and(|t| t % 10 == 0) {
+            return;
+        }
+        self.menus.refresh(h, e.level);
+        if let Ok(batch) = h.query(&OWNER) {
             for row in batch.iter().flatten() {
                 if let AttachmentHolder::Entity(mob) = row.holder
                     && mob.level(h) == Some(e.level)
