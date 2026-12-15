@@ -1,0 +1,12 @@
+{
+  "template": "minecraft:cat",
+  "attributes": {
+    "minecraft:max_health": 20.0,
+    "minecraft:movement_speed": 0.32
+  },
+  "sounds": {
+    "ambient": "none",
+    "hurt": "none",
+    "death": "none"
+  }
+}

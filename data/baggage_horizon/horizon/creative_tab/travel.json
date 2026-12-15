@@ -1,0 +1,7 @@
+{
+  "title": "itemGroup.baggage_horizon.travel",
+  "icon": "baggage_horizon:carrier",
+  "items": [
+    "baggage_horizon:carrier"
+  ]
+}
