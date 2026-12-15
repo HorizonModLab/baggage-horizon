@@ -15,15 +15,20 @@ mod = out / (key + ".hmod")
 dest = out / f'{manifest["name"].replace(" ", "-")}-{manifest["version"]}-Windows.zip'
 with ZipFile(mod) as z:
     assert z.testzip() is None
+    uses = json.loads(z.read("uses.json"))
+    assert uses["schema"] == 1 and uses["made_for"] == manifest["native"]["horizon"]
+    assert uses["entries"] and all(e["hash"] for e in uses["entries"])
+    assert len({e["id"] for e in uses["entries"]}) == len(uses["entries"])
     files = {"Cargo.toml", "horizon-mod.toml", "uses.json"}
-    files.add("README.en.md")
-    if "README.md" in z.namelist():
-        files.add("README.md")
+    files.update({"README.md", "README.en.md"})
     for folder in ["src", "data", "assets"]:
         files.update(p.relative_to(root).as_posix() for p in (root / folder).rglob("*") if p.is_file())
+    if "Cargo.lock" in z.namelist():
+        files.add("Cargo.lock")
     assert len(z.namelist()) == len(files) and files == set(z.namelist()), files ^ set(z.namelist())
     for name in files:
-        assert z.read(name) == (root / ("target/uses.json" if name == "uses.json" else name)).read_bytes(), name
+        if name != "uses.json":
+            assert z.read(name) == (root / name).read_bytes(), name
         if name.endswith(".json"):
             json.loads(z.read(name))
     def load(path):
