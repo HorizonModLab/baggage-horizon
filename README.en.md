@@ -1,6 +1,8 @@
+![Baggage · HorizonModLab](docs/art/cover.png)
+
 # Baggage Horizon 0.1.1
 
-[Русский](README.md) · [Catalog](https://github.com/HorizonModLab/horizon-mods) · [Report an issue](https://github.com/HorizonModLab/baggage-horizon/issues)
+[Download 0.1.1](https://github.com/HorizonModLab/baggage-horizon/releases/tag/v0.1.1) · [Русский](README.md) · [Report an issue](https://github.com/HorizonModLab/baggage-horizon/issues/new/choose) · [All mods](https://github.com/HorizonModLab/horizon-mods)
 
 A six-legged chest with 27 slots that follows its owner and collects nearby items. This patch fixes the cat-shaped fallback model.
 
